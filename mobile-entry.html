@@ -427,10 +427,10 @@
     </div>
 
     <script>
-        // Setup Pricing rates (Bottle: 70, Pouch: 8.3465, Loose: 400)
+        // Setup Pricing rates
         const RATES = {
             bottles: 70.00,
-            pouches: 8.3465,
+            pouches: 7.00,
             loose: 400.00
         };
 
@@ -447,24 +447,45 @@
         lucide.createIcons();
 
         // 1. Check Config from URL or LocalStorage
-        function checkConfiguration() {
+         function checkConfiguration() {
             const urlParams = new URLSearchParams(window.location.search);
-            const queryUrl = urlParams.get('url');
-            const queryKey = urlParams.get('key');
+            let queryUrl = urlParams.get('url') ? urlParams.get('url').trim() : null;
+            const queryKey = urlParams.get('key') ? urlParams.get('key').trim() : null;
 
             if (queryUrl && queryKey) {
+                if (!queryUrl.startsWith('http://') && !queryUrl.startsWith('https://')) {
+                    queryUrl = 'https://' + queryUrl;
+                }
                 // Save config to LocalStorage
                 localStorage.setItem('truflavr_supabase_url', queryUrl);
                 localStorage.setItem('truflavr_supabase_key', queryKey);
                 state.config.url = queryUrl;
                 state.config.key = queryKey;
                 
+                // Save rates if passed in query params
+                const qB = urlParams.get('b');
+                const qP = urlParams.get('p');
+                const qL = urlParams.get('l');
+                if (qB) localStorage.setItem('truflavr_rate_b', qB);
+                if (qP) localStorage.setItem('truflavr_rate_p', qP);
+                if (qL) localStorage.setItem('truflavr_rate_l', qL);
+                
                 // Clean URL query parameters
                 window.history.replaceState({}, document.title, window.location.pathname);
             } else {
-                state.config.url = localStorage.getItem('truflavr_supabase_url') || '';
+                let savedUrl = localStorage.getItem('truflavr_supabase_url') || '';
+                if (savedUrl && !savedUrl.startsWith('http://') && !savedUrl.startsWith('https://')) {
+                    savedUrl = 'https://' + savedUrl;
+                    localStorage.setItem('truflavr_supabase_url', savedUrl);
+                }
+                state.config.url = savedUrl;
                 state.config.key = localStorage.getItem('truflavr_supabase_key') || '';
             }
+
+            // Update RATES from localStorage if available
+            RATES.bottles = parseFloat(localStorage.getItem('truflavr_rate_b')) || 70.00;
+            RATES.pouches = parseFloat(localStorage.getItem('truflavr_rate_p')) || 7.00;
+            RATES.loose = parseFloat(localStorage.getItem('truflavr_rate_l')) || 400.00;
 
             if (!state.config.url || !state.config.key) {
                 document.getElementById('config-missing-overlay').classList.remove('hidden');
