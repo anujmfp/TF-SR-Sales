@@ -561,6 +561,7 @@
             const remaining = [];
             let successCount = 0;
             let errorOccurred = false;
+            let lastError = '';
 
             for (const record of state.pendingQueue) {
                 try {
@@ -570,6 +571,7 @@
                     console.error('Error syncing record:', err);
                     remaining.push(record);
                     errorOccurred = true;
+                    lastError = err.message;
                 }
             }
 
@@ -580,7 +582,7 @@
                 showBanner(`Successfully synced ${successCount} offline report(s)!`, 'success');
             }
             if (errorOccurred) {
-                showBanner(`Failed to sync some reports. Check connection and try again.`, 'error');
+                showBanner(`Failed to sync: ${lastError || 'Check connection.'}`, 'error');
             }
         }
 
@@ -639,7 +641,7 @@
                 // Save to offline queue
                 state.pendingQueue.push(record);
                 savePendingQueue();
-                showBanner('Offline: Report saved to device queue.', 'info');
+                showBanner(`Offline: Saved to queue. (Error: ${err.message})`, 'error');
             } finally {
                 // Restore button
                 btn.disabled = false;
