@@ -299,17 +299,28 @@ function resolveRegisteredRepName(name) {
                 return rep;
             }
         }
-        // Substring or first-word match
+        // Substring or first-word / reversed-word match
         for (const rep of reps) {
             const repLower = rep.trim().toLowerCase();
             if (repLower.includes(clean) || clean.includes(repLower)) {
                 return rep;
             }
             
-            const repFirstWord = repLower.split(/[ (]/)[0];
-            const cleanFirstWord = clean.split(/[ (]/)[0];
-            if (repFirstWord && cleanFirstWord && repFirstWord.length >= 3 && repFirstWord === cleanFirstWord) {
-                return rep;
+            const repWords = repLower.split(/[\s(),/-]+/).filter(w => w.length >= 3);
+            const cleanWords = clean.split(/[\s(),/-]+/).filter(w => w.length >= 3);
+            if (repWords.length > 0 && cleanWords.length > 0) {
+                if (repWords[0] === cleanWords[0]) {
+                    return rep;
+                }
+                // Match shared primary name (length >= 4) even if first/last name swapped (e.g. "Sheikh Aamir" vs "Aamir Husen")
+                if (repWords.some(rw => rw.length >= 4 && cleanWords.includes(rw))) {
+                    return rep;
+                }
+                // Minor spelling fold (aa -> a, ee -> i/e) on primary name (length >= 4)
+                const fold = w => w.replace(/aa/g, 'a').replace(/ee/g, 'i').replace(/oo/g, 'u');
+                if (repWords.some(rw => rw.length >= 4 && cleanWords.some(cw => cw.length >= 4 && fold(rw) === fold(cw)))) {
+                    return rep;
+                }
             }
         }
     }
@@ -781,11 +792,11 @@ function parseDailyReportsText(text) {
     const cleanText = stripInvisibleChars(text).replace(/\u202f/g, ' ');
 
     // Splits messages with dates in DD/MM/YYYY, M/D/YY, word months, etc.
-    const messageSplitRegex = /\r?\n(?=\[?(?:\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d{1,2}[-\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-\s]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}[,\s]\s*\d{2,4})[, ]+\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\s*(?:AM|PM|am|pm)?\]?(?:\s*-\s*|\s*\]\s*))/i;
+    const messageSplitRegex = /\r?\n(?=\[?(?:\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d{1,2}[-\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-\s]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}[,\s]\s*\d{2,4})[, ]+\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\]?(?:\s*-\s*|\s*\]\s*))/i;
     const rawMessages = cleanText.split(messageSplitRegex);
     const results = [];
     
-    const metaRegex = /^\[?((?:\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d{1,2}[-\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-\s]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}[,\s]\s*\d{2,4}))[, ]+(\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\s*(?:AM|PM|am|pm)?)\]?(?:\s*-\s*|\s*\]\s*)([^:]+):\s*([\s\S]*)$/i;
+    const metaRegex = /^\[?((?:\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d{1,2}[-\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-\s]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}[,\s]\s*\d{2,4}))[, ]+(\d{1,2}[:.]\d{2}(?:[:.]\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?)\]?(?:\s*-\s*|\s*\]\s*)([^:]+):\s*([\s\S]*)$/i;
     const reportSignalRegex = /\b(?:dsr|daily\s*sales\s*report|bottles?|btls?|bt|bot|jars?|sachets?|sch|sac|pouches?|pch|pkts?|packets?|loose|lse|horeca|route|beat|patis?|box(?:es)?|cartons?|ctns?|patiya)\b/i;
     
     rawMessages.forEach(msg => {
@@ -850,12 +861,12 @@ function parseSingleDsrBlock(bodyText, fallbackDateStr, fallbackSender, resultsA
         
         // Parse metadata inside DSR (avoid removing delimiters inside date/name/beat)
         if (lowerLine.includes('date')) {
-            const dateVal = cleanLine.replace(/date/i, '').replace(/^[\s.:=-]+/g, '').trim();
+            const dateVal = cleanLine.replace(/date/i, '').replace(/^[\s.:=\/-]+/g, '').trim();
             const parsed = parseDateString(dateVal, fallbackYear);
             if (parsed) date = parsed;
         }
         else if (lowerLine.includes('distributor')) {
-            const distVal = cleanLine.replace(/distributor[s]?/i, '').replace(/\bname\b/i, '').replace(/^[\s.:=-]+/g, '').trim();
+            const distVal = cleanLine.replace(/distributor[s]?/i, '').replace(/\bname\b/i, '').replace(/^[\s.:=\/-]+/g, '').replace(/\s+\)/g, ')').trim();
             if (distVal) distributor = distVal.replace(/\b\w/g, c => c.toUpperCase());
         }
         else if (
@@ -865,7 +876,7 @@ function parseSingleDsrBlock(bodyText, fallbackDateStr, fallbackSender, resultsA
         ) {
             const nameVal = cleanLine
                 .replace(/\b(?:sales\s*rep(?:resentative)?|salesman|executive|sr|rep|name)\b/gi, '')
-                .replace(/^[\s.:=-]+/g, '')
+                .replace(/^[\s.:=\/-]+/g, '')
                 .trim();
             if (nameVal && nameVal.length > 1) {
                 const mappedName = lookupPhoneMapping(nameVal);
@@ -877,7 +888,7 @@ function parseSingleDsrBlock(bodyText, fallbackDateStr, fallbackSender, resultsA
             }
         }
         else if (lowerLine.includes('route') || lowerLine.includes('area') || lowerLine.includes('beat')) {
-            const beatVal = cleanLine.replace(/\b(?:route|area|beat|or|name)\b/gi, '').replace(/^[\s.:=-]+/g, '').trim();
+            const beatVal = cleanLine.replace(/\b(?:route|area|beat|or|name)\b/gi, '').replace(/^[\s.:=\/-]+/g, '').replace(/\s+\)/g, ')').trim();
             if (beatVal) beat = beatVal.replace(/\b\w/g, c => c.toUpperCase());
         }
         else if (lowerLine.includes('value') || lowerLine.includes('amount')) {
@@ -1145,6 +1156,9 @@ function initUI() {
     // Save/Discard parsed previews buttons
     document.getElementById('btn-clear-preview').addEventListener('click', discardPreview);
     document.getElementById('btn-save-all-parsed').addEventListener('click', savePreviewToDb);
+    
+    const btnParsePasted = document.getElementById('btn-parse-pasted-text');
+    if (btnParsePasted) btnParsePasted.addEventListener('click', handlePasteTextExtract);
     
     // Modal actions
     document.getElementById('btn-modal-close').addEventListener('click', closeModal);
@@ -1485,16 +1499,63 @@ function discardPreview() {
     document.getElementById('file-uploader').value = '';
 }
 
+function handlePasteTextExtract() {
+    const textarea = document.getElementById('paste-dsr-input');
+    if (!textarea) return;
+    const text = textarea.value.trim();
+    if (!text) {
+        alert('Please paste a WhatsApp DSR message first.');
+        return;
+    }
+
+    const parsed = parseDailyReportsText(text);
+    if (parsed.length === 0) {
+        alert('No sales report could be extracted from the pasted text. Please check that it contains quantities or route details.');
+        return;
+    }
+
+    state.parsedPreview = parsed;
+    renderParsedPreviewTable();
+    textarea.value = '';
+}
+
 function savePreviewToDb() {
     if (state.parsedPreview.length === 0) return;
     
+    // Check if there are unregistered rep names so they aren't hidden on Dashboard / Sales Rep Hub
+    const unregisteredNames = [...new Set(
+        state.parsedPreview
+            .map(r => resolveRegisteredRepName(r.sender))
+            .filter(name => name && name.toLowerCase() !== 'unknown sr' && !isRepInRegistry(name))
+    )].filter(name => {
+        const digitsOnly = name.replace(/[^\d]/g, '');
+        return !(digitsOnly.length >= 10 && digitsOnly.length === name.replace(/[\s+\-()]/g, '').length);
+    });
+
+    let newlyRegistered = [];
+    if (unregisteredNames.length > 0) {
+        const shouldReg = confirm(
+            `New Sales Rep(s) found in these reports:\n${unregisteredNames.join(', ')}\n\n` +
+            `Click OK to automatically add them to your Sales Representatives Registry so their data appears on the Overview Dashboard and Sales Rep Hub.`
+        );
+        if (shouldReg) {
+            unregisteredNames.forEach(n => {
+                if (ensureRepRegisteredInList(n, 'Active')) {
+                    newlyRegistered.push(n);
+                }
+            });
+        }
+    }
+
     // Deduplicate against state.reports AND within preview batch
     const uniqueToSave = [];
     let skippedDuplicates = 0;
     const seenPreview = new Set();
     
     state.parsedPreview.forEach(rec => {
-        const senderNorm = resolveRegisteredRepName(rec.sender).trim().toLowerCase();
+        const resolvedSender = resolveRegisteredRepName(rec.sender);
+        rec.sender = resolvedSender;
+        const senderNorm = resolvedSender.trim().toLowerCase();
         const beatNorm = (rec.beat || '').trim().toLowerCase();
         const distNorm = normalizeDistributorName(rec.distributor || '').trim().toLowerCase();
         const dateNorm = (rec.date || '').trim();
@@ -1537,17 +1598,32 @@ function savePreviewToDb() {
         }
     });
     
+    const regPromise = newlyRegistered.length > 0
+        ? saveSalesRepsListToDb().then(() => {
+            newlyRegistered.forEach(n => syncSingleRepToSupabase(n, 'Active'));
+        })
+        : Promise.resolve();
+
     if (uniqueToSave.length === 0) {
-        alert(`All ${state.parsedPreview.length} records in this file already exist in your database.\n\nNo duplicate records were added.`);
-        discardPreview();
+        regPromise.then(() => {
+            updateDashboard();
+            renderRepsLeaderboard();
+            alert(`All ${state.parsedPreview.length} records in this batch already exist in your database.` +
+                  (newlyRegistered.length > 0 ? `\n\nAdded ${newlyRegistered.join(', ')} to Sales Rep Registry so existing data now displays!` : '\n\nNo duplicate records were added.'));
+            discardPreview();
+        });
         return;
     }
     
-    saveReportsToDb(uniqueToSave)
+    regPromise
+        .then(() => saveReportsToDb(uniqueToSave))
         .then(() => {
             const count = uniqueToSave.length;
             discardPreview();
             let msg = `Successfully saved ${count} new reports to database!`;
+            if (newlyRegistered.length > 0) {
+                msg += `\n\nRegistered new rep(s): ${newlyRegistered.join(', ')}.`;
+            }
             if (skippedDuplicates > 0) {
                 msg += `\n\n(${skippedDuplicates} duplicate records already present in the database were automatically skipped).`;
             }
@@ -2154,6 +2230,8 @@ function renderRepsLeaderboard() {
         repMap.set(rep, { bottles: 0, pouches: 0, loose: 0, value: 0, count: 0 });
     });
     
+    const unregisteredMap = new Map();
+
     state.reports.forEach(r => {
         const resolvedSender = resolveRegisteredRepName(r.sender);
         if (repMap.has(resolvedSender)) {
@@ -2163,8 +2241,64 @@ function renderRepsLeaderboard() {
             data.loose += r.loose;
             data.value += r.value;
             data.count++;
+        } else if (resolvedSender) {
+            if (!unregisteredMap.has(resolvedSender)) {
+                unregisteredMap.set(resolvedSender, { count: 0, value: 0 });
+            }
+            const uData = unregisteredMap.get(resolvedSender);
+            uData.count++;
+            uData.value += r.value || 0;
         }
     });
+
+    const bannerEl = document.getElementById('unregistered-reps-banner');
+    if (bannerEl) {
+        if (unregisteredMap.size > 0) {
+            const repOptions = REGISTERED_REPS.map(rep => `<option value="${rep.replace(/"/g, '&quot;')}">${rep}</option>`).join('');
+            let rowsHtml = '';
+            let idx = 0;
+            unregisteredMap.forEach((info, rawSender) => {
+                const attrSender = rawSender.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+                const selectId = `reassign-select-${idx++}`;
+                rowsHtml += `
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; padding: 0.45rem 0; border-top: 1px solid rgba(245, 158, 11, 0.2);">
+                        <div style="font-size: 0.825rem;">
+                            <strong>${rawSender}</strong> &mdash; ${info.count} report(s), ₹${Math.round(info.value).toLocaleString('en-IN')}
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                            <button class="btn btn-primary btn-sm btn-quick-reg-sender" data-sender="${attrSender}" style="font-size: 0.75rem; padding: 0.25rem 0.6rem;">
+                                + Add as New Rep
+                            </button>
+                            <select id="${selectId}" class="filter-select" style="font-size: 0.75rem; padding: 0.2rem 0.4rem;">
+                                <option value="">Map to existing rep...</option>
+                                ${repOptions}
+                            </select>
+                            <button class="btn btn-secondary btn-sm btn-link-sender" data-sender="${attrSender}" data-select="${selectId}" style="font-size: 0.75rem; padding: 0.25rem 0.6rem;">
+                                Link
+                            </button>
+                        </div>
+                    </div>
+                `;
+            });
+            bannerEl.innerHTML = `
+                <div class="alert-banner alert-banner-warning" style="flex-direction: column; align-items: stretch; gap: 0.4rem;">
+                    <div style="display: flex; align-items: center; gap: 0.5rem;">
+                        <i data-lucide="alert-triangle" style="flex-shrink: 0;"></i>
+                        <strong>Hidden Reports Detected:</strong> Some saved reports belong to sender(s) not yet registered in your Sales Rep Registry (so they don't appear below):
+                    </div>
+                    ${rowsHtml}
+                </div>
+            `;
+            bannerEl.querySelectorAll('.btn-quick-reg-sender').forEach(btn => {
+                btn.addEventListener('click', () => quickRegisterUnregisteredSender(btn.getAttribute('data-sender')));
+            });
+            bannerEl.querySelectorAll('.btn-link-sender').forEach(btn => {
+                btn.addEventListener('click', () => reassignSenderReports(btn.getAttribute('data-sender'), btn.getAttribute('data-select')));
+            });
+        } else {
+            bannerEl.innerHTML = '';
+        }
+    }
     
     let sortedReps = Array.from(repMap.entries()).sort((a,b) => b[1].value - a[1].value);
     
@@ -2207,12 +2341,59 @@ function renderRepsLeaderboard() {
         // Auto select first rep
         selectRep(sortedReps[0][0]);
     }
+    lucide.createIcons();
 }
 
 function selectRep(name) {
     state.selectedRep = name;
     // Highlight list
     renderRepsLeaderboard();
+}
+
+function quickRegisterUnregisteredSender(rawSender) {
+    if (!rawSender) return;
+    if (!ensureRepRegisteredInList(rawSender, 'Active')) {
+        state.salesRepsList[rawSender] = 'Active';
+    }
+    saveSalesRepsListToDb().then(() => {
+        syncSingleRepToSupabase(rawSender, 'Active');
+        state.selectedRep = resolveRegisteredRepName(rawSender);
+        renderRepsLeaderboard();
+        updateDashboard();
+    });
+}
+
+function reassignSenderReports(fromSender, selectId) {
+    const sel = document.getElementById(selectId);
+    const targetRep = sel ? sel.value : '';
+    if (!targetRep) {
+        alert('Please choose an existing representative from the dropdown first.');
+        return;
+    }
+
+    const digits = normalizePhone(fromSender);
+    const isPhone = digits.length >= 10 && digits.length === fromSender.replace(/[\s+\-()]/g, '').length;
+
+    const toUpdate = state.reports.filter(r => resolveRegisteredRepName(r.sender) === fromSender || r.sender === fromSender);
+    const updatePromises = toUpdate.map(rec => {
+        const updated = Object.assign({}, rec, { sender: targetRep });
+        return saveReportsToDb([updated]);
+    });
+
+    Promise.all(updatePromises)
+        .then(() => {
+            if (isPhone) {
+                state.phoneMappings[digits] = targetRep;
+                return savePhoneMappingsToDb();
+            }
+        })
+        .then(() => {
+            state.selectedRep = targetRep;
+            renderRepsLeaderboard();
+            updateDashboard();
+            alert(`Linked ${toUpdate.length} report(s) from "${fromSender}" to "${targetRep}".`);
+        })
+        .catch(err => alert('Failed to link reports: ' + err));
 }
 
 function renderRepDetail(name, summary) {
